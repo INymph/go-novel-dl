@@ -4040,7 +4040,8 @@ function layoutReaderPages(options = {}) {
   if (width < 40 || height < 40) return;
 
   readerState.pageWidth = width;
-  if (readerState.imageMode) {
+  const scrollReadingMode = loadReaderSettings().readingMode === "scroll";
+  if (readerState.imageMode || scrollReadingMode) {
     readerContent.style.width = "100%";
     readerContent.style.height = "auto";
     readerContent.style.columnWidth = "auto";
@@ -4051,9 +4052,11 @@ function layoutReaderPages(options = {}) {
       ? Math.max(0, Math.floor(Number(options.pageIndex)))
       : Math.max(0, readerState.pageIndex);
     readerState.pageIndex = requestedPage;
+    readerState.pageCount = Math.max(1, Math.ceil(readerPageViewport.scrollHeight / pageHeight));
     const maxScroll = Math.max(0, readerPageViewport.scrollHeight - readerPageViewport.clientHeight);
     readerPageViewport.scrollTop = Math.min(maxScroll, requestedPage * pageHeight);
-    updateReaderImagePageMeter();
+    if (readerState.imageMode) updateReaderImagePageMeter();
+    else updateReaderPageMeter();
     return;
   }
   readerContent.style.width = `${width}px`;
@@ -4171,30 +4174,35 @@ function turnReaderPage(direction) {
   if (readerOverlay.hidden || readerState.transitioning || readerState.touchDragging) return false;
   const step = Number(direction) < 0 ? -1 : 1;
   readerState.pinLastPage = false;
-  if (readerState.imageMode) {
+  if (readerState.imageMode || loadReaderSettings().readingMode === "scroll") {
     const viewport = readerPageViewport;
     if (!viewport) return false;
     const atTop = viewport.scrollTop <= 8;
     const atBottom = viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 8;
     if (step < 0 && atTop && readerState.currentIndex > 0) {
+      triggerHaptic("medium");
       void transitionReaderChapter(-1);
       return true;
     }
     if (step > 0 && atBottom && readerState.currentIndex + 1 < readerState.chapters.length) {
+      triggerHaptic("medium");
       void transitionReaderChapter(1);
       return true;
     }
     const pageHeight = Math.max(120, viewport.clientHeight - 12);
+    triggerHaptic("light");
     viewport.scrollBy({ top: step * pageHeight, behavior: "smooth" });
     return true;
   }
   const targetPage = readerState.pageIndex + step;
   setReaderControlsVisible(false);
   if (targetPage >= 0 && targetPage < readerState.pageCount) {
+    triggerHaptic("light");
     setReaderPagePosition(targetPage, { animate: true });
     return true;
   }
   if (readerState.currentIndex + step >= 0 && readerState.currentIndex + step < readerState.chapters.length) {
+    triggerHaptic("medium");
     void transitionReaderChapter(step);
     return true;
   }
@@ -5180,7 +5188,11 @@ const appThemes = [
   { key: "mint", label: "浅青", description: "低饱和绿", bg: "#eefaf5", bar: "#eefaf5", text: "#243b3f" },
   { key: "blue", label: "浅蓝", description: "安静冷色", bg: "#eef6ff", bar: "#eef6ff", text: "#27364a" },
   { key: "rose", label: "浅粉", description: "柔和暖色", bg: "#fff1f2", bar: "#fff1f2", text: "#4a2d35" },
-  { key: "night", label: "夜间", description: "深色低亮度", bg: "#000000", bar: "#000000", text: "#d9e2ec", night: true },
+  { key: "night", label: "夜间", description: "深色低亮度", bg: "#0c1118", bar: "#000000", text: "#d9e2ec", night: true },
+  { key: "oled", label: "纯黑", description: "OLED 极夜", bg: "#000000", bar: "#000000", text: "#cbd5e1", night: true },
+  { key: "aurora", label: "极光", description: "幻彩液态玻璃", bg: "#eef2ff", bar: "#eef2ff", text: "#1e1b4b" },
+  { key: "amber", label: "琥珀", description: "暖调护眼纸", bg: "#f6ebd4", bar: "#f6ebd4", text: "#3a2914" },
+  { key: "slate", label: "深岩", description: "低对比护眼", bg: "#181a20", bar: "#181a20", text: "#d1d5db", night: true },
 ];
 
 function initReaderSettings() {
@@ -5289,12 +5301,30 @@ function renderReaderThemeActive() {
 }
 
 function loadReaderSettings() {
-  const fallback = { theme: "paper", fontSize: 18 };
+  const fallback = {
+    theme: "paper",
+    fontSize: 18,
+    lineHeight: 1.88,
+    fontFamily: "system",
+    pageMargin: "standard",
+    readingMode: "paginated",
+    brightness: 100,
+    hapticsEnabled: true,
+  };
   try {
     const parsed = JSON.parse(localStorage.getItem("reader-settings") || "{}");
     const theme = appThemes.some((item) => item.key === parsed.theme) ? parsed.theme : fallback.theme;
-    const fontSize = [14, 16, 18, 20, 22, 24].includes(Number(parsed.fontSize)) ? Number(parsed.fontSize) : fallback.fontSize;
-    return { theme, fontSize };
+    const rawSize = Number(parsed.fontSize);
+    const fontSize = Number.isFinite(rawSize) && rawSize >= 12 && rawSize <= 30 ? Math.round(rawSize) : fallback.fontSize;
+    const rawLine = Number(parsed.lineHeight);
+    const lineHeight = Number.isFinite(rawLine) && rawLine >= 1.4 && rawLine <= 2.4 ? Number(rawLine.toFixed(2)) : fallback.lineHeight;
+    const fontFamily = ["system", "serif", "sans", "kai"].includes(parsed.fontFamily) ? parsed.fontFamily : fallback.fontFamily;
+    const pageMargin = ["compact", "standard", "wide"].includes(parsed.pageMargin) ? parsed.pageMargin : fallback.pageMargin;
+    const readingMode = ["paginated", "scroll"].includes(parsed.readingMode) ? parsed.readingMode : fallback.readingMode;
+    const rawBright = Number(parsed.brightness);
+    const brightness = Number.isFinite(rawBright) && rawBright >= 35 && rawBright <= 100 ? Math.round(rawBright) : fallback.brightness;
+    const hapticsEnabled = typeof parsed.hapticsEnabled === "boolean" ? parsed.hapticsEnabled : fallback.hapticsEnabled;
+    return { theme, fontSize, lineHeight, fontFamily, pageMargin, readingMode, brightness, hapticsEnabled };
   } catch {
     return fallback;
   }
@@ -5327,13 +5357,34 @@ function applyReaderSettings(settings) {
   readerOverlay.style.setProperty("--reader-bg", theme.bg);
   readerOverlay.style.setProperty("--reader-text", theme.text);
   readerContent.style.fontSize = `${settings.fontSize || 18}px`;
+  readerOverlay.style.setProperty("--reader-line-height", String(settings.lineHeight || 1.88));
+  const fontMap = {
+    system: "var(--font-sans)",
+    serif: "\"Noto Serif SC\", \"Songti SC\", \"STSong\", Georgia, serif",
+    sans: "\"PingFang SC\", \"SF Pro Text\", \"Helvetica Neue\", sans-serif",
+    kai: "\"Kaiti SC\", \"STKaiti\", \"KaiTi\", \"Noto Serif SC\", serif",
+  };
+  readerOverlay.style.setProperty("--reader-font", fontMap[settings.fontFamily] || fontMap.system);
+  const marginMap = { compact: "12px", standard: "20px", wide: "34px" };
+  readerOverlay.style.setProperty("--reader-padding-x", marginMap[settings.pageMargin] || marginMap.standard);
   readerOverlay.classList.toggle("is-night", Boolean(theme.night));
+  readerOverlay.classList.toggle("is-scroll-mode", settings.readingMode === "scroll");
+
+  const dimmer = document.getElementById("readerDimmer");
+  if (dimmer) {
+    const brightness = Math.min(100, Math.max(35, Number(settings.brightness) || 100));
+    dimmer.style.opacity = String(((100 - brightness) / 100) * 0.72);
+  }
+
   const quickToggle = document.getElementById("quickThemeToggle");
   if (quickToggle) {
     const isNight = Boolean(theme.night);
     quickToggle.dataset.themeMode = isNight ? "night" : "light";
     quickToggle.setAttribute("aria-label", isNight ? "切换到日间主题" : "切换到夜间模式");
     quickToggle.title = isNight ? "切换到日间主题" : "切换到夜间模式";
+  }
+  if (typeof syncIPhoneReaderControlsUI === "function") {
+    syncIPhoneReaderControlsUI(settings);
   }
   if (!readerOverlay.hidden) scheduleReaderPageLayout();
 }
@@ -7189,4 +7240,279 @@ function setupReaderTracker(site, bookID, title, options = {}) {
   tracker.sourceURL = String(opts.sourceURL || opts.source_url || "").trim();
   tracker.localOnly = Boolean(opts.localOnly);
   tracker.lastReportedProgressKey = "";
+}
+
+// ============================================================================
+// 全局触感震动反馈 (iOS Taptic Engine + Web Vibration) & iPhone 阅读模式控制
+// ============================================================================
+let lastHapticAt = 0;
+
+function isHapticsEnabled() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("reader-settings") || "{}");
+    return typeof saved.hapticsEnabled === "boolean" ? saved.hapticsEnabled : true;
+  } catch {
+    return true;
+  }
+}
+
+function triggerHaptic(type = "light") {
+  if (!isHapticsEnabled()) return;
+  const now = Date.now();
+  if (now - lastHapticAt < 28) return;
+  lastHapticAt = now;
+
+  try {
+    const webkitHandler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.novelHaptics;
+    if (webkitHandler && typeof webkitHandler.postMessage === "function") {
+      webkitHandler.postMessage({ type: String(type || "light") });
+      return;
+    }
+  } catch (_) {}
+
+  try {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      const durationMap = {
+        selection: 8,
+        light: 12,
+        soft: 10,
+        medium: 20,
+        rigid: 22,
+        heavy: 32,
+        success: [12, 40, 18],
+        warning: [18, 50, 18],
+        error: [28, 40, 28],
+      };
+      navigator.vibrate(durationMap[type] || 12);
+    }
+  } catch (_) {}
+}
+
+function updateReaderSettingsPatch(patch) {
+  const next = { ...loadReaderSettings(), ...patch };
+  saveReaderSettings(next);
+  applyReaderSettings(next);
+  renderReaderThemeActive();
+  return next;
+}
+
+function syncIPhoneReaderControlsUI(settings) {
+  const s = settings || loadReaderSettings();
+  const fontLabel = document.getElementById("readerFontSizeLabel");
+  if (fontLabel) fontLabel.textContent = `${s.fontSize}px`;
+  const lineLabel = document.getElementById("readerLineHeightLabel");
+  if (lineLabel) lineLabel.textContent = Number(s.lineHeight).toFixed(2);
+  const brightSlider = document.getElementById("readerBrightnessSlider");
+  if (brightSlider) brightSlider.value = String(s.brightness);
+  const brightVal = document.getElementById("readerBrightnessValue");
+  if (brightVal) brightVal.textContent = `${s.brightness}%`;
+
+  const modeQuickBtn = document.getElementById("readerModeQuickBtn");
+  if (modeQuickBtn) {
+    modeQuickBtn.textContent = s.readingMode === "scroll" ? "滚动" : "分页";
+  }
+
+  document.querySelectorAll("[data-reader-font]").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.readerFont === s.fontFamily);
+  });
+  document.querySelectorAll("[data-reader-margin]").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.readerMargin === s.pageMargin);
+  });
+  document.querySelectorAll("[data-reader-mode]").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.readerMode === s.readingMode);
+  });
+
+  const generalHaptics = document.getElementById("generalHapticsToggle");
+  if (generalHaptics) generalHaptics.checked = Boolean(s.hapticsEnabled);
+  const readerHaptics = document.getElementById("readerHapticsToggle");
+  if (readerHaptics) readerHaptics.checked = Boolean(s.hapticsEnabled);
+
+  const sheetThemes = document.getElementById("readerSheetThemes");
+  if (sheetThemes) {
+    if (!sheetThemes.childElementCount) {
+      appThemes.forEach((theme) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "reader-aa-theme-chip";
+        chip.dataset.sheetThemeKey = theme.key;
+        const swatch = document.createElement("span");
+        swatch.className = "reader-aa-theme-swatch";
+        swatch.style.background = theme.bg;
+        const label = document.createElement("span");
+        label.textContent = theme.label;
+        chip.append(swatch, label);
+        chip.addEventListener("click", () => {
+          triggerHaptic("selection");
+          selectAppTheme(theme.key);
+        });
+        sheetThemes.appendChild(chip);
+      });
+    }
+    sheetThemes.querySelectorAll("[data-sheet-theme-key]").forEach((chip) => {
+      chip.classList.toggle("is-active", chip.dataset.sheetThemeKey === s.theme);
+    });
+  }
+
+  syncReaderChapterSlider();
+}
+
+function syncReaderChapterSlider() {
+  const slider = document.getElementById("readerChapterSlider");
+  const label = document.getElementById("readerSliderLabel");
+  const prevBtn = document.getElementById("readerPrevChapterBtn");
+  const nextBtn = document.getElementById("readerNextChapterBtn");
+  const total = Array.isArray(readerState.chapters) ? readerState.chapters.length : 0;
+  const idx = Math.max(0, Math.min(total - 1, readerState.currentIndex || 0));
+  if (slider) {
+    slider.max = String(Math.max(0, total - 1));
+    slider.value = String(idx);
+    slider.disabled = total <= 1;
+  }
+  if (label) {
+    const pct = total > 1 ? Math.round((idx / (total - 1)) * 100) : (total === 1 ? 100 : 0);
+    label.textContent = `${pct}%`;
+  }
+  if (prevBtn) prevBtn.disabled = idx <= 0;
+  if (nextBtn) nextBtn.disabled = idx >= total - 1;
+}
+
+function initIPhoneReaderAndHaptics() {
+  // 全局交互触感反馈（委托监听，覆盖所有按钮/选项卡/开关）
+  document.addEventListener("click", (event) => {
+    const target = event.target && event.target.closest
+      ? event.target.closest("button, .tab-button, .subtab-button, .result-card, .chapter-item, .settings-nav-item, .appearance-theme-button, .reader-catalog-item")
+      : null;
+    if (!target || target.disabled) return;
+    if (target.classList.contains("search-button") || target.classList.contains("settings-save-button")) {
+      triggerHaptic("medium");
+    } else if (target.classList.contains("tab-button") || target.classList.contains("subtab-button") || target.classList.contains("appearance-theme-button")) {
+      triggerHaptic("selection");
+    } else {
+      triggerHaptic("light");
+    }
+  }, { passive: true });
+
+  const bindHapticCheckbox = (el) => {
+    if (!el) return;
+    el.addEventListener("change", () => {
+      const enabled = Boolean(el.checked);
+      updateReaderSettingsPatch({ hapticsEnabled: enabled });
+      if (enabled) triggerHaptic("success");
+    });
+  };
+  bindHapticCheckbox(document.getElementById("generalHapticsToggle"));
+  bindHapticCheckbox(document.getElementById("readerHapticsToggle"));
+
+  const aaSheet = document.getElementById("readerAaSheet");
+  const aaBtn = document.getElementById("readerAaButton");
+  const aaClose = document.getElementById("readerAaCloseBtn");
+  const aaBackdrop = document.getElementById("readerAaBackdrop");
+  const setAaOpen = (open) => {
+    if (!aaSheet) return;
+    aaSheet.hidden = !open;
+    if (aaBtn) aaBtn.setAttribute("aria-expanded", String(open));
+    if (open) {
+      syncIPhoneReaderControlsUI();
+      triggerHaptic("selection");
+    }
+  };
+  if (aaBtn) aaBtn.addEventListener("click", () => setAaOpen(aaSheet ? aaSheet.hidden : false));
+  if (aaClose) aaClose.addEventListener("click", () => setAaOpen(false));
+  if (aaBackdrop) aaBackdrop.addEventListener("click", () => setAaOpen(false));
+
+  const prevBtn = document.getElementById("readerPrevChapterBtn");
+  if (prevBtn) {
+    prevBtn.addEventListener("click", () => {
+      if (readerState.currentIndex > 0) {
+        triggerHaptic("medium");
+        void transitionReaderChapter(-1);
+      }
+    });
+  }
+  const nextBtn = document.getElementById("readerNextChapterBtn");
+  if (nextBtn) {
+    nextBtn.addEventListener("click", () => {
+      if (readerState.currentIndex + 1 < readerState.chapters.length) {
+        triggerHaptic("medium");
+        void transitionReaderChapter(1);
+      }
+    });
+  }
+
+  const slider = document.getElementById("readerChapterSlider");
+  if (slider) {
+    let sliderTimer = 0;
+    slider.addEventListener("input", () => {
+      const idx = Number.parseInt(slider.value, 10) || 0;
+      const total = readerState.chapters.length;
+      const label = document.getElementById("readerSliderLabel");
+      if (label && total > 1) label.textContent = `${Math.round((idx / (total - 1)) * 100)}%`;
+      triggerHaptic("selection");
+      window.clearTimeout(sliderTimer);
+      sliderTimer = window.setTimeout(() => {
+        if (idx !== readerState.currentIndex && idx >= 0 && idx < total) {
+          void renderReaderWindow(idx);
+        }
+      }, 180);
+    });
+  }
+
+  const modeQuickBtn = document.getElementById("readerModeQuickBtn");
+  if (modeQuickBtn) {
+    modeQuickBtn.addEventListener("click", () => {
+      const current = loadReaderSettings();
+      updateReaderSettingsPatch({ readingMode: current.readingMode === "scroll" ? "paginated" : "scroll" });
+      triggerHaptic("selection");
+    });
+  }
+
+  const nightQuickBtn = document.getElementById("readerNightQuickBtn");
+  if (nightQuickBtn) {
+    nightQuickBtn.addEventListener("click", () => {
+      const current = loadReaderSettings();
+      selectAppTheme(current.theme === "night" || current.theme === "oled" ? "paper" : "night");
+      triggerHaptic("selection");
+    });
+  }
+
+  const fontDec = document.getElementById("readerFontDecBtn");
+  const fontInc = document.getElementById("readerFontIncBtn");
+  if (fontDec) fontDec.addEventListener("click", () => updateReaderSettingsPatch({ fontSize: Math.max(12, loadReaderSettings().fontSize - 1) }));
+  if (fontInc) fontInc.addEventListener("click", () => updateReaderSettingsPatch({ fontSize: Math.min(30, loadReaderSettings().fontSize + 1) }));
+
+  const lineDec = document.getElementById("readerLineDecBtn");
+  const lineInc = document.getElementById("readerLineIncBtn");
+  if (lineDec) lineDec.addEventListener("click", () => updateReaderSettingsPatch({ lineHeight: Math.max(1.4, Number((loadReaderSettings().lineHeight - 0.1).toFixed(2))) }));
+  if (lineInc) lineInc.addEventListener("click", () => updateReaderSettingsPatch({ lineHeight: Math.min(2.4, Number((loadReaderSettings().lineHeight + 0.1).toFixed(2))) }));
+
+  const brightSlider = document.getElementById("readerBrightnessSlider");
+  if (brightSlider) {
+    brightSlider.addEventListener("input", () => {
+      updateReaderSettingsPatch({ brightness: Number.parseInt(brightSlider.value, 10) || 100 });
+    });
+  }
+
+  document.querySelectorAll("[data-reader-font]").forEach((btn) => {
+    btn.addEventListener("click", () => updateReaderSettingsPatch({ fontFamily: btn.dataset.readerFont }));
+  });
+  document.querySelectorAll("[data-reader-margin]").forEach((btn) => {
+    btn.addEventListener("click", () => updateReaderSettingsPatch({ pageMargin: btn.dataset.readerMargin }));
+  });
+  document.querySelectorAll("[data-reader-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => updateReaderSettingsPatch({ readingMode: btn.dataset.readerMode }));
+  });
+
+  // 监听章节切换时同步底部进度条
+  if (typeof MutationObserver === "function" && readerTitle) {
+    const observer = new MutationObserver(() => syncReaderChapterSlider());
+    observer.observe(readerTitle, { childList: true, characterData: true, subtree: true });
+  }
+
+  syncIPhoneReaderControlsUI();
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initIPhoneReaderAndHaptics);
+} else {
+  initIPhoneReaderAndHaptics();
 }
