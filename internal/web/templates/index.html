@@ -2,15 +2,18 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="referrer" content="no-referrer">
   <meta id="appThemeColorMeta" name="theme-color" content="#faf4e8">
   <title>Novel DL 聚合搜索与下载</title>
   <link rel="icon" type="image/png" sizes="256x256" href="{{ .Root }}/icon-256.png">
+  <link rel="apple-touch-icon" href="{{ .Root }}/icon-256.png">
   <script>
     try {
       const savedTheme = JSON.parse(localStorage.getItem("reader-settings") || "{}").theme;
-      const allowedThemes = ["paper", "white", "mint", "blue", "rose", "night"];
+      const allowedThemes = ["paper", "white", "mint", "blue", "rose", "night", "oled", "aurora", "amber", "slate"];
       document.documentElement.dataset.appTheme = allowedThemes.includes(savedTheme) ? savedTheme : "paper";
     } catch (_) {
       document.documentElement.dataset.appTheme = "paper";
@@ -506,6 +509,13 @@
                   <span class="settings-card-badge">全局生效</span>
                 </div>
                 <div id="appearanceThemeOptions" class="appearance-theme-options" role="radiogroup" aria-label="界面背景主题"></div>
+                <div class="appearance-extra-row">
+                  <label class="settings-toggle appearance-haptics-toggle">
+                    <span class="settings-toggle-copy"><strong>全局触感反馈</strong><small>翻页、切换主题与按钮交互时提供轻柔震动反馈（iOS 原生 Taptic / Web 震动）</small></span>
+                    <input id="generalHapticsToggle" type="checkbox" checked>
+                    <span class="settings-switch" aria-hidden="true"></span>
+                  </label>
+                </div>
               </section>
               <section class="settings-card">
                 <div class="settings-card-head">
@@ -696,6 +706,7 @@
   </div>
 
   <div id="readerOverlay" class="reader-overlay" hidden>
+    <div id="readerDimmer" class="reader-dimmer" aria-hidden="true"></div>
     <div class="reader-topbar">
       <button type="button" id="readerDetailButton" class="detail-close reader-back-button">返回</button>
       <button type="button" id="readerCatalogButton" class="reader-nav-btn" aria-expanded="false">目录</button>
@@ -717,6 +728,95 @@
         <div id="readerContent" class="reader-content"></div>
       </div>
       <div id="readerPageMeter" class="reader-page-meter" aria-live="polite"></div>
+    </div>
+    <div id="readerBottombar" class="reader-bottombar" aria-label="阅读器控制栏">
+      <div class="reader-bottombar-progress">
+        <button type="button" id="readerPrevChapterBtn" class="reader-dock-btn" aria-label="上一章">上一章</button>
+        <div class="reader-slider-wrap">
+          <input type="range" id="readerChapterSlider" class="reader-chapter-slider" min="0" max="0" value="0" aria-label="章节进度">
+          <span id="readerSliderLabel" class="reader-slider-label">0%</span>
+        </div>
+        <button type="button" id="readerNextChapterBtn" class="reader-dock-btn" aria-label="下一章">下一章</button>
+      </div>
+      <div class="reader-bottombar-actions">
+        <button type="button" id="readerModeQuickBtn" class="reader-dock-pill" aria-label="切换翻页模式">分页</button>
+        <button type="button" id="readerAaButton" class="reader-dock-pill reader-aa-btn" aria-expanded="false" aria-label="阅读排版与主题">Aa</button>
+        <button type="button" id="readerNightQuickBtn" class="reader-dock-pill" aria-label="切换夜间">夜间</button>
+      </div>
+    </div>
+    <div id="readerAaSheet" class="reader-aa-sheet" hidden>
+      <div id="readerAaBackdrop" class="reader-aa-backdrop"></div>
+      <section class="reader-aa-panel" role="dialog" aria-label="iPhone 阅读排版设置">
+        <header class="reader-aa-head">
+          <strong>排版与外观</strong>
+          <button type="button" id="readerAaCloseBtn" class="detail-close">完成</button>
+        </header>
+        <div class="reader-aa-body">
+          <div class="reader-aa-row">
+            <span class="reader-aa-label">亮度</span>
+            <div class="reader-aa-brightness">
+              <span class="reader-aa-icon" aria-hidden="true">☼</span>
+              <input type="range" id="readerBrightnessSlider" min="35" max="100" value="100" aria-label="阅读亮度">
+              <span id="readerBrightnessValue" class="reader-aa-val">100%</span>
+            </div>
+          </div>
+          <div class="reader-aa-row reader-aa-steppers">
+            <div class="reader-aa-stepper">
+              <span class="reader-aa-label">字号</span>
+              <div class="reader-aa-stepper-ctrl">
+                <button type="button" id="readerFontDecBtn" class="reader-aa-step-btn" aria-label="减小字号">A-</button>
+                <span id="readerFontSizeLabel" class="reader-aa-val">18px</span>
+                <button type="button" id="readerFontIncBtn" class="reader-aa-step-btn" aria-label="增大字号">A+</button>
+              </div>
+            </div>
+            <div class="reader-aa-stepper">
+              <span class="reader-aa-label">行距</span>
+              <div class="reader-aa-stepper-ctrl">
+                <button type="button" id="readerLineDecBtn" class="reader-aa-step-btn" aria-label="减小行距">－</button>
+                <span id="readerLineHeightLabel" class="reader-aa-val">1.88</span>
+                <button type="button" id="readerLineIncBtn" class="reader-aa-step-btn" aria-label="增大行距">＋</button>
+              </div>
+            </div>
+          </div>
+          <div class="reader-aa-row">
+            <span class="reader-aa-label">字体</span>
+            <div id="readerFontFamilyPills" class="reader-aa-pills" role="radiogroup" aria-label="阅读字体">
+              <button type="button" class="reader-aa-pill is-active" data-reader-font="system">系统</button>
+              <button type="button" class="reader-aa-pill" data-reader-font="serif">宋体</button>
+              <button type="button" class="reader-aa-pill" data-reader-font="sans">黑体</button>
+              <button type="button" class="reader-aa-pill" data-reader-font="kai">楷体</button>
+            </div>
+          </div>
+          <div class="reader-aa-row reader-aa-split">
+            <div class="reader-aa-group">
+              <span class="reader-aa-label">页边距</span>
+              <div id="readerMarginPills" class="reader-aa-pills" role="radiogroup" aria-label="页边距">
+                <button type="button" class="reader-aa-pill" data-reader-margin="compact">紧凑</button>
+                <button type="button" class="reader-aa-pill is-active" data-reader-margin="standard">标准</button>
+                <button type="button" class="reader-aa-pill" data-reader-margin="wide">宽裕</button>
+              </div>
+            </div>
+            <div class="reader-aa-group">
+              <span class="reader-aa-label">翻页模式</span>
+              <div id="readerPageModePills" class="reader-aa-pills" role="radiogroup" aria-label="翻页模式">
+                <button type="button" class="reader-aa-pill is-active" data-reader-mode="paginated">左右分页</button>
+                <button type="button" class="reader-aa-pill" data-reader-mode="scroll">上下滚动</button>
+              </div>
+            </div>
+          </div>
+          <div class="reader-aa-row">
+            <span class="reader-aa-label">主题</span>
+            <div id="readerSheetThemes" class="reader-aa-themes"></div>
+          </div>
+          <div class="reader-aa-row reader-aa-haptic-row">
+            <span class="reader-aa-label">触感反馈</span>
+            <label class="settings-toggle reader-aa-toggle">
+              <input id="readerHapticsToggle" type="checkbox" checked>
+              <span class="settings-switch" aria-hidden="true"></span>
+            </label>
+          </div>
+        </div>
+      </section>
     </div>
     <div id="readerTransitionLayer" class="reader-transition-layer" aria-live="polite" aria-atomic="true" hidden>
       <section class="reader-transition-card">
