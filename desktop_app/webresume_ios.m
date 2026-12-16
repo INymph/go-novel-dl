@@ -7,6 +7,53 @@
 
 // Gio attaches the WKWebView directly to the window's view controller.
 // Keep recovery independent of Gio frames and the JS bridge: both may be idle.
+@interface DLHapticsHandler : NSObject <WKScriptMessageHandler>
+@end
+
+@implementation DLHapticsHandler
+
+- (void)userContentController:(WKUserContentController *)userContentController
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+    (void)userContentController;
+    NSString *kind = @"light";
+    if ([message.body isKindOfClass:NSDictionary.class]) {
+        id raw = ((NSDictionary *)message.body)[@"type"];
+        if ([raw isKindOfClass:NSString.class]) kind = (NSString *)raw;
+    } else if ([message.body isKindOfClass:NSString.class]) {
+        kind = (NSString *)message.body;
+    }
+
+    if ([kind isEqualToString:@"selection"]) {
+        UISelectionFeedbackGenerator *gen = [UISelectionFeedbackGenerator new];
+        [gen prepare];
+        [gen selectionChanged];
+        return;
+    }
+    if ([kind isEqualToString:@"success"] || [kind isEqualToString:@"warning"] || [kind isEqualToString:@"error"]) {
+        UINotificationFeedbackGenerator *gen = [UINotificationFeedbackGenerator new];
+        [gen prepare];
+        UINotificationFeedbackType t = UINotificationFeedbackTypeSuccess;
+        if ([kind isEqualToString:@"warning"]) t = UINotificationFeedbackTypeWarning;
+        else if ([kind isEqualToString:@"error"]) t = UINotificationFeedbackTypeError;
+        [gen notificationOccurred:t];
+        return;
+    }
+
+    UIImpactFeedbackStyle style = UIImpactFeedbackStyleLight;
+    if ([kind isEqualToString:@"medium"]) style = UIImpactFeedbackStyleMedium;
+    else if ([kind isEqualToString:@"heavy"]) style = UIImpactFeedbackStyleHeavy;
+    else if ([kind isEqualToString:@"soft"]) {
+        if (@available(iOS 13.0, *)) style = UIImpactFeedbackStyleSoft;
+    } else if ([kind isEqualToString:@"rigid"]) {
+        if (@available(iOS 13.0, *)) style = UIImpactFeedbackStyleRigid;
+    }
+    UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:style];
+    [gen prepare];
+    [gen impactOccurred];
+}
+
+@end
+
 @interface DLWebRecovery : NSObject <WKNavigationDelegate> {
     DLResume state;
 }
@@ -14,6 +61,7 @@
 @property(nonatomic, weak) WKWebView *web;
 @property(nonatomic, strong) NSURL *home;
 @property(nonatomic, strong) NSURL *lastPage;
+@property(nonatomic, strong) DLHapticsHandler *haptics;
 @end
 
 @implementation DLWebRecovery
@@ -23,6 +71,12 @@
         if (![view isKindOfClass:WKWebView.class]) continue;
         WKWebView *web = (WKWebView *)view;
         if (web.navigationDelegate && web.navigationDelegate != self) continue;
+        if (self.web != web) {
+            if (!self.haptics) self.haptics = [DLHapticsHandler new];
+            WKUserContentController *ucc = web.configuration.userContentController;
+            [ucc removeScriptMessageHandlerForName:@"novelHaptics"];
+            [ucc addScriptMessageHandler:self.haptics name:@"novelHaptics"];
+        }
         self.web = web;
         web.navigationDelegate = self;
         break;
